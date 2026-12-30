@@ -1,0 +1,122 @@
+# Builds a pull request of the BOM.
+#
+# When the title of the pull request starts with a Redmine ticket or a label (Feature #15535 ...,
+# [Jakarta EE 11] ...), the project is built with the version <next.release>-<key> (for example
+# 2.1-feature15535) and the artifacts it produces are published as the artifact maven-artifacts of
+# the run. The build of the pull request of Silverpeas-Project, the parent POM, about the same
+# development (same key in its title) is then rerun so that it installs these artifacts in its
+# local Maven repository and is built against them.
+#
+# The CI scripts are the ones of Silverpeas-Core (.github/ci), at the ref CI_SCRIPTS_REF. The rerun
+# of the dependent build requires the secret SILVERPEAS_CI_TOKEN, a token with the actions:write
+# permission on Silverpeas-Project. It isn't available to the pull requests coming from a fork,
+# whose dependent build has then to be rerun by hand.
+name: PR build
+
+on:
+  pull_request:
+
+concurrency:
+  group: pr-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CI_SCRIPTS_REF: master
+  CI: .ci/.github/ci
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: silverpeas/silverbuild:latest
+      # the workspace mounted by the runner isn't writable by the silverbuild user of the image
+      options: --user root
+    outputs:
+      key: ${{ steps.version.outputs.key }}
+      published: ${{ steps.publish.outcome == 'success' }}
+    env:
+      # the runner sets HOME to /github/home: the Maven settings of the image have to be given
+      MAVEN_ARGS: --batch-mode --no-transfer-progress --settings /home/silverbuild/.m2/settings.xml
+      # Maven takes the home directory of the user (root) from the system, not from HOME
+      MAVEN_LOCAL_REPOSITORY: /root/.m2/repository
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the CI scripts
+        uses: actions/checkout@v4
+        with:
+          repository: Silverpeas/Silverpeas-Core
+          ref: ${{ env.CI_SCRIPTS_REF }}
+          path: .ci
+          sparse-checkout: .github/ci
+
+      - name: Compute the version of the artifacts
+        id: version
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          next_release=$(sed -n 's:.*<next.release>\(.*\)</next.release>.*:\1:p' pom.xml | head -n 1)
+          key=$(node "$CI/pr-version.cjs" key "$TITLE")
+          version=$(node "$CI/pr-version.cjs" version "$next_release" "$TITLE")
+          {
+            echo "key=$key"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+          echo "Key: '${key}', version of the artifacts: '${version:-unchanged}'"
+
+      - name: Set the version of the artifacts
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: mvn versions:set -DgenerateBackupPoms=false -DnewVersion="$VERSION"
+
+      - name: Build
+        run: mvn -U clean install -Djava.awt.headless=true
+
+      - name: Pack the artifacts for the dependent projects
+        if: steps.version.outputs.version != ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: '"$CI/pack-maven-artifacts.sh" "$VERSION" maven-artifacts.tar.gz'
+
+      - name: Publish the artifacts for the dependent projects
+        id: publish
+        if: steps.version.outputs.version != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: maven-artifacts
+          path: maven-artifacts.tar.gz
+          retention-days: 14
+          compression-level: 0
+
+  rerun-downstream:
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the CI scripts
+        uses: actions/checkout@v4
+        with:
+          repository: Silverpeas/Silverpeas-Core
+          ref: ${{ env.CI_SCRIPTS_REF }}
+          path: .ci
+          sparse-checkout: .github/ci
+
+      - name: Rerun the build of the dependent pull request
+        env:
+          GH_TOKEN: ${{ secrets.SILVERPEAS_CI_TOKEN }}
+          KEY: ${{ needs.build.outputs.key }}
+        run: |
+          if [[ -z $GH_TOKEN ]]; then
+            echo "::notice::No SILVERPEAS_CI_TOKEN: the build of the dependent pull request about '$KEY' isn't rerun"
+            exit 0
+          fi
+          "$CI/rerun-downstream.sh" "$KEY" pr-build.yml Silverpeas/Silverpeas-Project
