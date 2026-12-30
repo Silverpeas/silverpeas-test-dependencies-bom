@@ -206,7 +206,7 @@
       <dependency>
         <groupId>org.glassfish.jersey.core</groupId>
         <artifactId>jersey-common</artifactId>
-        <version>3.1.3</version>
+        <version>4.0.3</version>
         <scope>test</scope>
         <exclusions>
           <exclusion>
@@ -340,11 +340,11 @@
     <junit.version>5.14.4</junit.version>
     <mokito.version>5.24.0</mokito.version>
     <byte-buddy.version>1.18.17</byte-buddy.version>
-    <weld-junit.version>4.0.5.Final</weld-junit.version>
+    <weld-junit.version>5.0.3.Final</weld-junit.version>
     <dbsetup.version>2.1.0</dbsetup.version>
-    <resteasy.version>6.2.14.Final</resteasy.version>
-    <arquillian.version>1.10.0.Final</arquillian.version>
-    <arquillian.wildfly.version>5.0.1.Final</arquillian.wildfly.version>
+    <resteasy.version>7.0.5.Final</resteasy.version>
+    <arquillian.version>1.10.2.Final</arquillian.version>
+    <arquillian.wildfly.version>5.1.0.Final</arquillian.wildfly.version>
   </properties>
 
 </project>
